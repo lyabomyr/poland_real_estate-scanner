@@ -372,6 +372,9 @@ class TelegramNotifier:
         #: Grows on a 429 and never shrinks within a run — see _pace().
         self._interval = float(send_interval)
         self._last_sent: Optional[float] = None
+        #: Set when Telegram says this group became a supergroup. The old id
+        #: refuses every message from then on, so nothing more is tried.
+        self.moved_to: Optional[str] = None
 
     def is_configured(self) -> bool:
         return (
@@ -401,6 +404,8 @@ class TelegramNotifier:
         if not self.is_configured():
             log.warning("telegram not configured; %s was not sent", tag)
             return False
+        if self.moved_to:
+            return False
         self._pace()
         try:
             r = requests.post(
@@ -415,12 +420,40 @@ class TelegramNotifier:
             )
             if r.status_code == 429:
                 return self._wait_out_rate_limit(r, text, preview, tag, attempt)
+            if r.status_code >= 400:
+                return self._refused(r, tag)
             r.raise_for_status()
             self._last_sent = time.monotonic()
             return True
         except Exception as e:
             log.error("telegram send failed for %s: %s", tag, e)
             return False
+
+    def _refused(self, response, tag: str) -> bool:
+        """Say why Telegram refused. A bare "400 Bad Request" explains nothing.
+
+        It hid the one refusal that matters: a group that became a supergroup
+        gets a new id, and the old one rejects every message for good. From
+        2 Nov the chat that came from TG_CHAT_ID failed ~200 messages a run,
+        month after month, while its new id received everything.
+        """
+        try:
+            body = response.json() or {}
+        except ValueError:
+            body = {}
+        moved = (body.get("parameters") or {}).get("migrate_to_chat_id")
+        if moved:
+            self.moved_to = str(moved)
+            log.error(
+                "telegram: chat %s became supergroup %s and accepts no more messages",
+                self.chat_id, self.moved_to,
+            )
+        else:
+            log.error(
+                "telegram send failed for %s: %s %s",
+                tag, response.status_code, body.get("description") or "",
+            )
+        return False
 
     def _wait_out_rate_limit(self, response, text, preview, tag, attempt: int) -> bool:
         """Honour a 429, but only when waiting is actually cheaper than giving up.

@@ -429,6 +429,10 @@ class MultiChatPipeline:
         """Aggregate near-duplicates, emit to the chat, record emission."""
         for src_name, listings in matched.items():
             for item in group_listings(listings, min_group_size=ctx.min_group_size):
+                moved_to = getattr(ctx.notifier, "moved_to", None)
+                if moved_to:
+                    self._retire_moved_chat(ctx, moved_to)
+                    return
                 if isinstance(item, ListingGroup):
                     self.stats.matched += item.size
                     print(format_group_plain(item))
@@ -453,6 +457,23 @@ class MultiChatPipeline:
                         self.repo.record_emission(ctx.chat_id, item.dedup_key, item.price)
                     else:
                         self.stats.send_failed += 1
+        moved_to = getattr(ctx.notifier, "moved_to", None)
+        if moved_to:
+            self._retire_moved_chat(ctx, moved_to)
+
+    def _retire_moved_chat(self, ctx: ChatContext, moved_to: str) -> None:
+        """Stop scanning for a group id Telegram has retired.
+
+        The bot moves with the group, and that membership event registers the
+        supergroup under its new id (that is how the live chat got here). The
+        old row is then pure cost: a scan per run and a failed request per
+        queued listing.
+        """
+        self.repo.set_enabled(ctx.chat_id, False)
+        log.warning(
+            "[%s] disabled: Telegram moved this group to %s, which is where "
+            "its alerts go now", ctx.chat_id, moved_to,
+        )
 
 
 # ── context builder ────────────────────────────────────────────────────

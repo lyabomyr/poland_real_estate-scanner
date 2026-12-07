@@ -31,7 +31,13 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A normal run takes ~5 minutes. The limit is for the run after a filter
+    # change (max_price, min_area, city): it reads every result page once,
+    # and at 675 000 zł that is ~1 700 Morizon listings plus Otodom's, about
+    # half a second each — over half an hour. A run killed mid-sweep marks
+    # nothing as swept, so with 15 minutes every run would start the sweep
+    # again, be killed again, and deliver nothing at all.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:

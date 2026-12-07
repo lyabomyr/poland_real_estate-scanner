@@ -5,7 +5,7 @@ search:
   # group can watch Kraków and another Katowice off the same deployment.
   city: krakow
   min_area: 39           # m²
-  max_price: 610000      # PLN
+  max_price: 675000      # PLN
 
   # Sanity floor, not a preference. Portals publish "ask for price" listings
   # as 1 zł, and the scorer rewards being below the median — so a 275 m²

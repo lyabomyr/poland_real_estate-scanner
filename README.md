@@ -100,7 +100,7 @@ Defaults live in [`config.yml`](config.yml):
 ```yaml
 search:
   min_area: 39
-  max_price: 610000
+  max_price: 675000
 ```
 
 Hard reject rules live in [`scanner/filters.py`](scanner/filters.py) and the
