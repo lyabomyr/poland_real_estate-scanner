@@ -32,6 +32,7 @@ Notes / limitations:
 from __future__ import annotations
 
 import base64
+import time
 from typing import Any, List, Optional, Sequence, Tuple
 
 import requests
@@ -104,7 +105,7 @@ class TursoConnection:
             stmt["args"] = [_encode(p) for p in params]
         payload = {"requests": [{"type": "execute", "stmt": stmt}]}
 
-        response = self._session.post(self._endpoint, json=payload, timeout=self._timeout)
+        response = self._post(payload)
         response.raise_for_status()
         body = response.json()
 
@@ -120,6 +121,23 @@ class TursoConnection:
             for row in (payload_result.get("rows") or [])
         ]
         return TursoCursor(rows, columns, int(payload_result.get("affected_row_count") or 0))
+
+    def _post(self, payload: dict) -> requests.Response:
+        """POST once more if the connection drops.
+
+        A run makes thousands of these calls over a pooled connection, and
+        sooner or later the server closes one without answering. On 7 Dec
+        that killed a run 29 minutes into delivering a 1 485-listing backlog.
+        The usual cause is an idle connection the server had already closed,
+        so the statement never ran and sending it again is safe. Almost every
+        write here is INSERT OR IGNORE or an upsert anyway, so a statement
+        that did run and runs twice changes nothing.
+        """
+        try:
+            return self._session.post(self._endpoint, json=payload, timeout=self._timeout)
+        except requests.ConnectionError:
+            time.sleep(1)
+            return self._session.post(self._endpoint, json=payload, timeout=self._timeout)
 
     def commit(self) -> None:
         """No-op — the HTTP API autocommits each statement."""

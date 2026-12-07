@@ -129,6 +129,28 @@ class ConnectionTests(unittest.TestCase):
         self.assertIn("no such table", str(ctx.exception))
         self.assertIn("SELECT * FROM nope", str(ctx.exception))
 
+    def test_a_dropped_connection_is_tried_once_more(self) -> None:
+        """One closed connection used to kill a 50-minute run mid-delivery."""
+        import requests
+
+        ok = {"results": [{"type": "ok", "response": {"result": {"cols": [], "rows": [], "affected_row_count": 1}}}]}
+        dropped = requests.ConnectionError("Remote end closed connection without response")
+        with patch.object(self.conn._session, "post", side_effect=[dropped, _fake_response(ok)]) as post:
+            with patch("scanner.turso_http.time.sleep"):
+                cur = self.conn.execute("INSERT OR IGNORE INTO chat_emissions VALUES (?, ?)", ("-1", "otodom:1"))
+        self.assertEqual(2, post.call_count)
+        self.assertEqual(1, cur.rowcount)
+
+    def test_a_connection_that_stays_down_still_fails(self) -> None:
+        """Only one retry: a database that is really gone must not hang the run."""
+        import requests
+
+        with patch.object(self.conn._session, "post", side_effect=requests.ConnectionError("down")) as post:
+            with patch("scanner.turso_http.time.sleep"):
+                with self.assertRaises(requests.ConnectionError):
+                    self.conn.execute("SELECT 1")
+        self.assertEqual(2, post.call_count)
+
     def test_params_are_encoded_into_the_request_body(self) -> None:
         payload = {
             "results": [{
